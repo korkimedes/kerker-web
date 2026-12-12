@@ -1,0 +1,376 @@
+---
+import '../styles/global.css';
+import '@fontsource/poppins/400.css';
+import '@fontsource/poppins/500.css';
+import '@fontsource/poppins/700.css';
+import { Image } from 'astro:assets';
+
+// ============ THINGS YOU EDIT ============
+const AD_SECONDS = 0; // seconds of "ad" after Play, before the game (0 = no ad)
+const PRICES: Record<string, number> = { cuquus: 25, predator: 30 }; // EUR, by class
+const COLORS: Record<string, string> = { beige: '#dfc8a6', yellow: '#f7cd46', blue: '#4a8ae8', green: '#59b663', purple: '#9a64d0' }; // swatch circle on hover
+const SHOP_OPEN = false; // false = cards say "Coming soon" and the cart is off. true = pre-orders open (cart + Stripe).
+const SHOW_COLORS: string[] = ['beige']; // only these colors are shown. Empty list = show all colors.
+const SHIP_DATE = 'February'; // pre-order: you pay now, it ships on this date
+// Stripe Payment Link, one per CLASS (all colors of a class cost the same).
+// Stripe Dashboard > Payment links > New: product "Korkus Cuquus", same price as PRICES below, enable "Let customers adjust quantity".
+// Paste the link here. Empty = the Pay button stays disabled.
+// The cart sends the total quantity + the order (e.g. "blue-1_green-2") in the link; you see it in the Stripe payment as "client reference id".
+const PAY_LINKS: Record<string, string> = { cuquus: '', predator: '' };
+const SOCIALS = [
+  { name: 'X', url: 'https://x.com/korkimedes' },
+  { name: 'Instagram', url: 'https://www.instagram.com/korkimedes/' },
+  { name: 'YouTube', url: 'https://www.youtube.com/@korkimedes' },
+  { name: 'Discord', url: 'https://discord.gg/BVy6QRYUtc' },
+];
+const PRIZE_NOW = 100; // EUR in the tournament prize right now. Change it when it grows.
+const PRIZE_GOAL = 1000; // EUR goal. The bar fills up to this number.
+const TOURNAMENT_START = '2027-03-03T18:00:00+01:00'; // countdown target: 3 March 2027, 18:00 Madrid time
+// =========================================
+
+const prizePercent = Math.min(100, Math.round((PRIZE_NOW / PRIZE_GOAL) * 100));
+
+// Photos live in src/assets/figures and are named  korkus-<class>-<color>-<number>.png
+//   korkus-cuquus-blue-1.png, korkus-cuquus-blue-2.png  ->  ONE product "Cuquus Blue" (card shows photo 1, hover shows photo 2)
+const files = import.meta.glob('../assets/figures/*.{png,jpg,jpeg,webp}', { eager: true }) as Record<string, { default: ImageMetadata }>;
+
+const capitalize = (s: string) => s[0].toUpperCase() + s.slice(1);
+const byProduct: Record<string, { photo: number; img: ImageMetadata }[]> = {};
+for (const [path, file] of Object.entries(files)) {
+  const name = path.split('/').pop()!.replace(/\.\w+$/, ''); // "korkus-cuquus-blue-2"
+  const [brand, cls, color, number] = name.split('-');
+  const id = `${brand}-${cls}-${color}`; // "korkus-cuquus-blue"
+  (byProduct[id] ??= []).push({ photo: Number(number ?? 1), img: file.default });
+}
+const products = Object.entries(byProduct)
+  .filter(([id]) => SHOW_COLORS.length === 0 || SHOW_COLORS.includes(id.split('-')[2]))
+  .sort(([a], [b]) => a.localeCompare(b))
+  .map(([id, photos]) => {
+    const [, cls, color] = id.split('-');
+    return {
+      id,
+      name: `${capitalize(cls)} ${capitalize(color)}`,
+      swatch: COLORS[color] ?? '#a8a29e',
+      price: PRICES[cls] ?? 25,
+      photos: photos.sort((a, b) => a.photo - b.photo).map((p) => p.img),
+    };
+  });
+
+const title = 'Play KERKER - The Everyone Esport | Free browser game';
+const description =
+  'KERKER is a free multiplayer browser game inspired by Rain World. No reflexes, no ping advantage, no health bars. Hunt, craft and reach a burrow before the storm.';
+const jsonLd = {
+  '@context': 'https://schema.org',
+  '@type': 'VideoGame',
+  name: 'KERKER',
+  description,
+  url: 'https://kerker.studio',
+  genre: ['Survival', 'Multiplayer'],
+  gamePlatform: 'Web browser',
+  applicationCategory: 'Game',
+  playMode: 'MultiPlayer',
+  offers: { '@type': 'Offer', price: '0', priceCurrency: 'EUR' },
+};
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <link rel="canonical" href="https://kerker.studio/" />
+    <link rel="icon" href="data:," />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://kerker.studio/" />
+    <script type="application/ld+json" set:html={JSON.stringify(jsonLd)} />
+  </head>
+
+  <body class="bg-stone-100 font-sans text-stone-800">
+    <!-- ============ HEADER ============ -->
+    <header class="flex items-center justify-between px-6 py-4">
+      <a href="#" class="text-xl font-medium tracking-widest">KERKER</a>
+      <nav class="flex items-center gap-6">
+        <a href="#shop" class="hover:text-accent">Shop</a>
+        <button id="cart-open" class:list={['rounded-full bg-stone-200 px-5 py-2 hover:bg-stone-300', !SHOP_OPEN && 'hidden']}>
+          Cart (<span id="cart-count">0</span>)
+        </button>
+      </nav>
+    </header>
+
+    <!-- ============ HERO = THE GAME ============ -->
+    <!-- One 16:9 box: cover (PLAY KERKER) -> ad -> game, always the same size. -->
+    <section class="mx-auto max-w-6xl px-6 pb-4 pt-6">
+      <div id="stage" data-ad={AD_SECONDS} class="relative aspect-video overflow-hidden rounded-3xl bg-stone-900 [&:fullscreen]:aspect-auto [&:fullscreen]:rounded-none">
+
+        <!-- the cover: just two giant words. Click it: ad, then the game, in the same box -->
+        <button id="play" aria-label="Play KERKER" class="group absolute inset-0 flex cursor-pointer flex-col items-center justify-center bg-stone-900 text-stone-100 transition-colors hover:bg-stone-800">
+          <h1 class="text-[17vw] font-bold leading-[0.85] tracking-tight md:text-[11rem]">
+            <span class="flex items-center justify-center gap-[0.12em] transition-colors group-hover:text-amber-300">
+              <svg viewBox="0 0 24 24" class="h-[0.72em] w-[0.72em]" fill="currentColor" aria-hidden="true"><path d="M6 3v18l15-9z" /></svg>
+              PLAY
+            </span>
+            <span class="block">KERKER</span>
+          </h1>
+        </button>
+
+        <div id="ad" class="absolute inset-0 hidden flex-col items-center justify-center gap-4 text-white">
+          <p>Your game starts in <b id="count">{AD_SECONDS}</b>…</p>
+          <div class="grid aspect-video w-1/2 place-items-center border-2 border-dashed border-stone-600 bg-stone-900">AD GOES HERE</div>
+        </div>
+        <iframe id="game" title="KERKER game" allow="fullscreen; autoplay; gamepad" class="absolute inset-0 hidden h-full w-full border-0"></iframe>
+        <button id="fullscreen" class="absolute bottom-3 right-3 hidden rounded-full bg-white/70 px-4 py-2 hover:bg-white">⛶ Fullscreen</button>
+      </div>
+    </section>
+
+    <!-- ============ TOURNAMENT PRIZE + COUNTDOWN ============ -->
+    <section id="tournament" class="mx-auto max-w-6xl px-6 pb-12">
+      <div class="rounded-3xl bg-white p-6 md:p-10">
+        <h2 class="text-3xl font-bold tracking-tight md:text-5xl">TOURNAMENT PRIZE</h2>
+        <p class="mt-3 text-lg text-stone-500">Current prize: <b class="text-stone-800">€{PRIZE_NOW}</b> · Goal: €{PRIZE_GOAL}</p>
+
+        <!-- fill bar: the coin sits at the end of the fill -->
+        <div class="mt-6 h-10 rounded-full bg-stone-200 p-1" role="progressbar" aria-label="Tournament prize" aria-valuemin="0" aria-valuemax={PRIZE_GOAL} aria-valuenow={PRIZE_NOW}>
+          <div class="relative h-full min-w-8 rounded-full bg-amber-300" style={`width:${prizePercent}%`}>
+            <span class="absolute right-0 top-1/2 grid size-8 -translate-y-1/2 place-items-center rounded-full border-2 border-amber-500 bg-amber-200 text-sm font-bold">€</span>
+          </div>
+        </div>
+        <div class="mt-2 flex justify-between text-sm text-stone-500"><span>€{PRIZE_NOW}</span><span>€{PRIZE_GOAL}</span></div>
+
+        <p class="mt-8 text-stone-500">The tournament starts in</p>
+        <div id="countdown" data-start={TOURNAMENT_START} class="mt-3 grid max-w-md grid-cols-4 gap-2 sm:gap-3"></div>
+      </div>
+    </section>
+
+    <!-- ============ ABOUT ============ -->
+    <section id="about" class="mx-auto max-w-6xl px-6 py-12">
+      <h2 class="text-5xl font-bold tracking-tight md:text-7xl">ABOUT</h2>
+      <p class="mt-6 text-xl font-medium leading-[1.5] md:text-3xl md:leading-[1.5]">
+        We are building an esport where <b class="text-2xl font-bold leading-[1.1] tracking-tight md:text-4xl">ANYONE CAN WIN.</b>
+        Other esports are made for pros in their prime. <b class="text-2xl font-bold leading-[1.1] tracking-tight md:text-4xl">KERKER</b> is made for everyone: your kid, your grandpa, you.
+        No big reflexes. No ping advantage. No health bars. Just a perfect movement system, so simple that anyone can play. <b class="text-2xl font-bold leading-[1.1] tracking-tight md:text-4xl">GRANDPA CAN WIN.</b>
+        Every sale helps grow our tournaments. We run 4 a year, and we promise this: the prizes grow as our revenue grows.
+        Join our community and help us grow more. The more we grow, the more prizes you can get.
+      </p>
+    </section>
+
+    <!-- ============ SHOP ============ -->
+    <section id="shop" class="mx-auto max-w-6xl px-6 py-12">
+      <h2 class="text-5xl font-bold tracking-tight md:text-7xl">BUY ME</h2>
+      <p class="mb-6 mt-3 text-lg text-stone-500">{SHOP_OPEN ? `Pre-order now. Ships ${SHIP_DATE}.` : 'Coming soon.'}</p>
+
+      <!-- The whole card is the button: click = add to cart + open the cart. Hover = info + photo 2. -->
+      <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        {products.map((p) => (
+          <article
+            data-product={SHOP_OPEN ? '' : undefined}
+            data-id={p.id}
+            data-name={p.name}
+            data-price={p.price}
+            role={SHOP_OPEN ? 'button' : undefined}
+            tabindex={SHOP_OPEN ? '0' : undefined}
+            aria-label={SHOP_OPEN ? `Add ${p.name} to cart` : undefined}
+            class:list={['group relative aspect-square overflow-hidden rounded-3xl text-black', SHOP_OPEN && 'cursor-pointer']}
+          >
+            <!-- photo 1 always; photo 2 fades in on hover -->
+            {p.photos.slice(0, 2).map((img, i) => (
+              <Image src={img} width={600} alt={`Korkus ${p.name} figure, photo ${i + 1}`} loading="lazy" class:list={['absolute inset-0 h-full w-full object-cover', i === 1 && 'opacity-0 transition-opacity group-hover:opacity-100']} />
+            ))}
+
+            {SHOP_OPEN ? (
+              <>
+                <!-- price + "+" always visible (so phones see the price too) -->
+                <div class="absolute inset-x-5 bottom-5 flex items-center justify-between group-hover:opacity-0">
+                  <span class="text-lg">€{p.price}</span>
+                  <span class="text-2xl leading-none">+</span>
+                </div>
+
+                <!-- dark panel on hover: color circle, price, big ADD -->
+                <div class="absolute inset-x-0 bottom-0 flex h-1/2 flex-col justify-between bg-neutral-700 p-5 text-white opacity-0 transition-opacity group-hover:opacity-100">
+                  <span class="size-6 rounded-full border border-white/40" style={`background:${p.swatch}`} title={p.name}></span>
+                  <div class="flex items-center justify-between">
+                    <span class="text-2xl">€{p.price}</span>
+                    <span class="rounded-full bg-white px-6 py-2 text-lg font-bold text-black">+ ADD</span>
+                  </div>
+                </div>
+              </>
+            ) : (
+              <span class="absolute bottom-5 left-5 rounded-full bg-white px-5 py-2 text-lg font-bold text-black">Coming soon</span>
+            )}
+          </article>
+        ))}
+      </div>
+    </section>
+
+    <!-- ============ FOOTER ============ -->
+    <footer class="mx-auto max-w-6xl px-6 pb-8 pt-16">
+      <a href="#" class="text-xl font-medium tracking-widest">KERKER</a>
+      <hr class="my-8 border-t-2 border-dotted border-stone-300" />
+      <div class="flex flex-wrap justify-between gap-4 text-sm text-stone-500">
+        <span>© KERKER</span>
+        <span class="flex flex-wrap gap-5">
+          <b class="font-medium text-stone-800">Connect:</b>
+          {SOCIALS.map((s) => <a href={s.url} rel="noopener" class="hover:text-accent">{s.name}</a>)}
+        </span>
+      </div>
+    </footer>
+
+    <!-- ============ CART POPUP ============ -->
+    <dialog id="cart" data-pay-links={JSON.stringify(PAY_LINKS)} class="m-auto w-[min(92vw,26rem)] rounded-3xl bg-white p-6 text-stone-800 backdrop:bg-black/50">
+      <h2 class="mb-4 text-2xl font-medium">Your cart</h2>
+      <div id="cart-list"></div>
+      <p class="my-4">Total: <b id="cart-total">€0</b></p>
+      <div id="cart-pay" class="mb-3 flex flex-col gap-2"></div>
+      <p class="mb-4 text-sm text-stone-500">Pre-order: you pay now, it ships {SHIP_DATE}. Secure payment by Stripe.</p>
+      <button id="cart-close" class="rounded-full bg-stone-200 px-5 py-2 hover:bg-stone-300">Close</button>
+    </dialog>
+  </body>
+</html>
+
+<script>
+  const $ = (id: string) => document.getElementById(id)!;
+
+  // ---------- PLAY: cover -> ad -> game, all inside the same box. Fullscreen only with the button.
+  const stage = $('stage');
+  const game = $('game') as HTMLIFrameElement;
+
+  // Keyboard focus must be inside the game, or keys go to the page (e.g. the Fullscreen button).
+  function focusGame() {
+    game.focus();
+    game.contentWindow?.focus();
+    game.contentDocument?.querySelector('canvas')?.focus();
+  }
+
+  function startGame() {
+    $('ad').remove();
+    game.classList.remove('hidden');
+    $('fullscreen').classList.remove('hidden');
+    game.src = '/game/index.html';
+    game.addEventListener('load', focusGame);
+  }
+
+  $('play').addEventListener('click', () => {
+    $('play').remove();
+    stage.scrollIntoView({ behavior: 'smooth', block: 'center' });
+
+    let secondsLeft = Number(stage.dataset.ad);
+    if (secondsLeft === 0) return startGame();
+
+    $('ad').classList.replace('hidden', 'flex');
+    const timer = setInterval(() => {
+      secondsLeft -= 1;
+      $('count').textContent = String(secondsLeft);
+      if (secondsLeft <= 0) {
+        clearInterval(timer);
+        startGame();
+      }
+    }, 1000);
+  });
+
+  $('fullscreen').addEventListener('click', () => {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else stage.requestFullscreen();
+  });
+  // Entering or leaving fullscreen steals focus: give it back to the game.
+  document.addEventListener('fullscreenchange', () => {
+    ($('fullscreen') as HTMLElement).blur();
+    focusGame();
+    setTimeout(focusGame, 100);
+  });
+
+  // ---------- CART: saved in the browser (localStorage). id -> { name, price, qty }
+  type Cart = Record<string, { name: string; price: number; qty: number }>;
+  const CART_KEY = 'kerker-cart';
+  const cart: Cart = JSON.parse(localStorage.getItem(CART_KEY) || '{}');
+  const cartDialog = $('cart') as HTMLDialogElement;
+
+  function drawCart() {
+    localStorage.setItem(CART_KEY, JSON.stringify(cart));
+    const items = Object.entries(cart);
+    $('cart-count').textContent = String(items.reduce((n, [, item]) => n + item.qty, 0));
+    $('cart-total').textContent = '€' + items.reduce((sum, [, item]) => sum + item.price * item.qty, 0);
+    $('cart-list').innerHTML = items.length
+      ? items
+          .map(([id, item]) => `<div class="my-3 flex items-center justify-between gap-3"><span>${item.name} x${item.qty}</span><span class="flex items-center gap-3">€${item.price * item.qty} <button data-remove="${id}" aria-label="Remove">✕</button></span></div>`)
+          .join('')
+      : '<p>Empty.</p>';
+
+    // One Stripe payment per class. Link carries the total quantity and the order ("blue-1_green-2").
+    const links: Record<string, string> = JSON.parse($('cart').dataset.payLinks || '{}');
+    const groups: Record<string, { qty: number; total: number; order: string[] }> = {};
+    for (const [id, item] of items) {
+      const [, cls, color] = id.split('-'); // "korkus-cuquus-blue"
+      const g = (groups[cls] ??= { qty: 0, total: 0, order: [] });
+      g.qty += item.qty;
+      g.total += item.price * item.qty;
+      g.order.push(`${color}-${item.qty}`);
+    }
+    $('cart-pay').innerHTML = Object.entries(groups)
+      .map(([cls, g]) => {
+        const label = `Pay €${g.total}` + (Object.keys(groups).length > 1 ? ` · ${cls}` : '');
+        return links[cls]
+          ? `<a href="${links[cls]}?prefilled_quantity=${g.qty}&client_reference_id=${g.order.join('_')}" class="rounded-full bg-black px-5 py-3 text-center font-bold text-white hover:bg-stone-700">${label}</a>`
+          : `<span class="rounded-full bg-stone-200 px-5 py-3 text-center text-stone-400">${label} (soon)</span>`;
+      })
+      .join('');
+  }
+
+  document.addEventListener('click', (event) => {
+    const el = event.target as HTMLElement;
+    const card = el.closest<HTMLElement>('[data-product]');
+    if (card) addToCart(card);
+    else if (el.dataset.remove) {
+      delete cart[el.dataset.remove];
+      drawCart();
+    }
+  });
+  document.addEventListener('keydown', (event) => {
+    const card = (event.target as HTMLElement).closest<HTMLElement>('[data-product]');
+    if (card && (event.key === 'Enter' || event.key === ' ')) {
+      event.preventDefault();
+      addToCart(card);
+    }
+  });
+
+  // Clicking a product card adds it and opens the cart right away.
+  function addToCart(card: HTMLElement) {
+    const { id, name, price } = card.dataset;
+    cart[id!] = { name: name!, price: Number(price), qty: (cart[id!]?.qty || 0) + 1 };
+    drawCart();
+    if (!cartDialog.open) cartDialog.showModal();
+  }
+  $('cart-open').addEventListener('click', () => cartDialog.showModal());
+  $('cart-close').addEventListener('click', () => cartDialog.close());
+  drawCart();
+
+  // ---------- TOURNAMENT COUNTDOWN: ticks every second until the start time
+  const countdown = $('countdown');
+  const startTime = new Date(countdown.dataset.start!).getTime();
+
+  function tickCountdown(): boolean {
+    const left = startTime - Date.now();
+    if (left <= 0) {
+      countdown.textContent = 'The tournament has started!';
+      return false;
+    }
+    const s = Math.floor(left / 1000);
+    const parts: [number, string][] = [
+      [Math.floor(s / 86400), 'days'],
+      [Math.floor(s / 3600) % 24, 'hours'],
+      [Math.floor(s / 60) % 60, 'min'],
+      [s % 60, 'sec'],
+    ];
+    countdown.innerHTML = parts
+      .map(([n, label]) => `<div class="flex flex-col items-center rounded-2xl bg-stone-100 px-2 py-3"><b class="text-3xl tabular-nums">${String(n).padStart(2, '0')}</b><span class="text-xs text-stone-500">${label}</span></div>`)
+      .join('');
+    return true;
+  }
+  if (tickCountdown()) {
+    const timer = setInterval(() => {
+      if (!tickCountdown()) clearInterval(timer);
+    }, 1000);
+  }
+</script>
