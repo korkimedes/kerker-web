@@ -122,7 +122,15 @@ const jsonLd = {
           <div class="grid aspect-video w-1/2 place-items-center border-2 border-dashed border-stone-600 bg-stone-900">AD GOES HERE</div>
         </div>
         <iframe id="game" title="KERKER game" allow="fullscreen; autoplay; gamepad" class="absolute inset-0 hidden h-full w-full border-0"></iframe>
-        <button id="fullscreen" class="absolute right-3 top-3 z-10 hidden rounded-full bg-white/70 px-4 py-2 hover:bg-white">⛶ Fullscreen</button>
+        <!-- top right: two round icon buttons side by side (fullscreen, menu: the menu stays in the corner) -->
+        <div id="gamebtns" class="absolute right-3 top-3 z-10 hidden gap-2">
+          <button id="fullscreen" aria-label="Fullscreen" class="grid size-11 place-items-center rounded-full bg-white/70 hover:bg-white">
+            <svg viewBox="0 0 24 24" class="size-6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg>
+          </button>
+          <button id="menu-btn" aria-label="Menu" class="grid size-11 place-items-center rounded-full bg-white/70 hover:bg-white">
+            <svg viewBox="0 0 24 24" class="size-6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
+          </button>
+        </div>
       </div>
     </section>
 
@@ -230,6 +238,10 @@ const jsonLd = {
   </body>
 </html>
 
+<style is:global>
+  #stage.fake { position: fixed; inset: 0; z-index: 50; width: 100vw; height: 100dvh; aspect-ratio: auto; border-radius: 0; }
+</style>
+
 <script>
   const $ = (id: string) => document.getElementById(id)!;
 
@@ -247,7 +259,7 @@ const jsonLd = {
   function startGame() {
     $('ad').remove();
     game.classList.remove('hidden');
-    $('fullscreen').classList.remove('hidden');
+    $('gamebtns').classList.replace('hidden', 'flex');
     game.src = '/game/index.html';
     game.addEventListener('load', focusGame);
   }
@@ -270,9 +282,22 @@ const jsonLd = {
     }, 1000);
   });
 
+  // Fullscreen. The iPhone has no real fullscreen for a page: there the box just fills the screen (CSS class "fake").
+  function setFake(on: boolean) {
+    stage.classList.toggle('fake', on);
+    document.body.style.overflow = on ? 'hidden' : '';
+    focusGame();
+  }
   $('fullscreen').addEventListener('click', () => {
     if (document.fullscreenElement) document.exitFullscreen();
-    else stage.requestFullscreen();
+    else if (stage.classList.contains('fake')) setFake(false);
+    else if (stage.requestFullscreen) stage.requestFullscreen().catch(() => setFake(true));
+    else setFake(true);
+  });
+  // The burger opens / closes the game's menu (the game gives the page a function called kerkerMenu).
+  $('menu-btn').addEventListener('click', () => {
+    (game.contentWindow as any)?.kerkerMenu?.();
+    focusGame();
   });
   // Entering or leaving fullscreen steals focus: give it back to the game.
   document.addEventListener('fullscreenchange', () => {
